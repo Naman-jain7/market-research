@@ -4,6 +4,8 @@ import requests
 import streamlit as st
 
 from src.workflow.state import AppState
+from ui.reports import save_reports
+from schemas.request_schema import MAX_RESEARCH_CHARS
 from ui.auth import require_authentication
 from ui.styles import apply_styles, page_header
 from configs.core import settings
@@ -56,6 +58,7 @@ def escape_markdown(text: str) -> str:
 product_idea = st.text_area(
     "Describe your product idea or research topic:",
     placeholder="e.g., An AI-powered tool that summarizes YouTube videos on my channel and posts them to LinkedIn, X, and WhatsApp.",
+    max_chars=MAX_RESEARCH_CHARS,
     height=150
 )
 
@@ -106,22 +109,7 @@ if st.button("Run Market Analysis", type="primary", use_container_width=True):
                     st.session_state.research_manager_review_score = state_data["research_manager_review"]["score"]
                     st.session_state.manager_synthesis_score = state_data["manager_synthesis"]["score"]
                     
-                    # Ensure the reports directory exists
-                    os.makedirs("reports", exist_ok=True)
-                    
-                    # Save each agent's output to a separate file
-                    outputs_to_save = {
-                        "reports/market_research.md": state_data["market_research"]["text"],
-                        "reports/competitive_intelligence.md": state_data["competitive_intelligence"]["text"],
-                        "reports/customer_insights.md": state_data["customer_insights"]["text"],
-                        "reports/research_manager_review.md": state_data["research_manager_review"]["text"],
-                        "reports/manager_synthesis.md": state_data["manager_synthesis"]["text"],
-                    }
-                    for path, text in outputs_to_save.items():
-                        if text:
-                            with open(path, "w", encoding="utf-8") as f:
-                                f.write(text)
-                                
+                    save_reports(state_data)
                     st.rerun()
                 else:
                     st.error(f"API Error ({response.status_code}): {response.text}")

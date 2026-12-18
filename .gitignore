@@ -28,3 +28,4 @@ graphify-out/
 # personal
 personal/
 data/
+reports/[0-9]*/
