@@ -1,4 +1,3 @@
-from collections.abc import Iterator
 import os
 from typing import Any
 import requests
@@ -83,18 +82,13 @@ def logout(token: str) -> None:
         _raise_for_status(response)
 
 
-def run_research(user_id: int, token: str, query: str) -> Iterator[str]:
-    payload = {"user_id": user_id, "query": query}
-
-    with requests.post(
+def run_research(token: str, query: str, timeout: int) -> dict[str, Any]:
+    response = requests.post(
         f"{API_BASE_URL}/research",
-        headers={**_auth_headers(token), "Content-Type": "application/json"},
-        json=payload,
-        stream=True,
-        timeout=None,
-    ) as response:
-        _raise_for_status(response)
-        
-        for chunk in response.iter_content(chunk_size=None, decode_unicode=True):
-            if chunk:
-                yield chunk # type: ignore
+        headers=_auth_headers(token),
+        json={"user_input": query},
+        timeout=timeout + 10,
+        allow_redirects=False,
+    )
+    _raise_for_status(response)
+    return response.json()

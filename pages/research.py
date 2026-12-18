@@ -1,19 +1,16 @@
-import os
-
 import requests
 import streamlit as st
 
-from src.workflow.state import AppState
-from ui.reports import save_reports
 from schemas.request_schema import MAX_RESEARCH_CHARS
-from ui.auth import require_authentication
+from src.workflow.state import AppState
+from ui import api_client
+from ui.reports import save_reports
+from ui.auth import require_authentication, sign_out
 from ui.styles import apply_styles, page_header
 from configs.core import settings
 
 # Initialize an empty default app state just for default values
 app_state = AppState(user_id=0)
-
-API_URL = f"{os.getenv('FASTAPI_URL', 'http://127.0.0.1:8000/api/v1').rstrip('/')}/research"
 
 # Ensure user is logged in
 require_authentication()
@@ -67,55 +64,40 @@ if st.button("Run Market Analysis", type="primary", use_container_width=True):
     if not product_idea.strip():
         st.error("Please enter a valid product idea before running the analysis.")
     else:
-        # Set loading indicators
-        st.session_state.market_research_output = "Preparing agent..."
-        st.session_state.competitive_intelligence_output = "Preparing agent..."
-        st.session_state.customer_insights_output = "Preparing agent..."
-        st.session_state.research_manager_review_output = "Preparing agent..."
-        st.session_state.manager_synthesis_output = "Preparing agent..."
-        
-        st.session_state.market_research_score = None
-        st.session_state.competitive_intelligence_score = None
-        st.session_state.customer_insights_score = None
-        st.session_state.research_manager_review_score = None
-        st.session_state.manager_synthesis_score = None
-
         try:
-            inputs = {
-                "user_input": product_idea,
-            }
-            
             with st.spinner("Agents are collaborating on your request..."):
-                response = requests.post(
-                    API_URL,
-                    json=inputs,
-                    headers={"Authorization": f"Bearer {st.session_state.access_token}"},
-                    timeout=settings.app.API_TIMEOUT
+                data = api_client.run_research(
+                    st.session_state.access_token, product_idea, settings.app.API_TIMEOUT
                 )
-                
-                if response.status_code == 200:
-                    state_data = response.json()
-                    
-                    # Store output in session state
-                    st.session_state.market_research_output = state_data["market_research"]["text"] or "No output yet"
-                    st.session_state.competitive_intelligence_output = state_data["competitive_intelligence"]["text"] or "No output yet"
-                    st.session_state.customer_insights_output = state_data["customer_insights"]["text"] or "No output yet"
-                    st.session_state.research_manager_review_output = state_data["research_manager_review"]["text"] or "No output yet"
-                    st.session_state.manager_synthesis_output = state_data["manager_synthesis"]["text"] or "No output yet"
-                    
-                    st.session_state.market_research_score = state_data["market_research"]["score"]
-                    st.session_state.competitive_intelligence_score = state_data["competitive_intelligence"]["score"]
-                    st.session_state.customer_insights_score = state_data["customer_insights"]["score"]
-                    st.session_state.research_manager_review_score = state_data["research_manager_review"]["score"]
-                    st.session_state.manager_synthesis_score = state_data["manager_synthesis"]["score"]
-                    
-                    save_reports(state_data)
-                    st.rerun()
-                else:
-                    st.error(f"API Error ({response.status_code}): {response.text}")
-            
-        except Exception as e:
-            st.error(f"An error occurred during agent execution: {e}")
+                result = AppState.model_validate(data)
+                if int(result.user_id) != st.session_state.user_id:
+                    raise ValueError("Unexpected research owner")
+        except api_client.APIError as error:
+            if error.status_code == 401:
+                sign_out()
+                st.rerun()
+            elif error.status_code == 504:
+                st.error("Research timed out. Please try a narrower topic.")
+            else:
+                st.error(f"Research failed ({error.status_code}) — {error}")
+        except requests.Timeout:
+            st.error("The research request timed out. Please try again.")
+        except requests.RequestException:
+            st.error("Could not reach the research service. Please try again.")
+        except (ValueError, TypeError):
+            st.error("The research service returned an invalid report.")
+        else:
+            for name in (
+                "market_research", "competitive_intelligence", "customer_insights",
+                "research_manager_review", "manager_synthesis",
+            ):
+                output = getattr(result, name)
+                st.session_state[f"{name}_output"] = output.text or "No output yet"
+                st.session_state[f"{name}_score"] = output.score
+            try:
+                save_reports(data)
+            except OSError:
+                st.warning("Could not save the report on the server. You can download it below.")
 
 # Dialog to display full output
 @st.dialog("Full Output", width="large")
@@ -130,7 +112,7 @@ def render_agent_card(title: str, text: str | None, default_status: str, key_suf
         with col_title:
             st.markdown(f"#### {title}")
         with col_download:
-            if text and text not in ["Preparing agent...", "Waiting for agent to start...", "No output yet"]:
+            if text and text != "No output yet":
                 st.download_button(
                     label="📥 Download",
                     data=text,
@@ -141,8 +123,6 @@ def render_agent_card(title: str, text: str | None, default_status: str, key_suf
                 )
         if not text:
             st.info(default_status)
-        elif text == "Preparing agent...":
-            st.info(text)
         else:
             char_count = 350
             escaped_text = escape_markdown(text)
@@ -215,7 +195,7 @@ for col, (label, score) in zip(score_cols, agent_labels, strict=False):
 
 # Show the latest synthesis generated by the active crew workflow.
 report_text = st.session_state.manager_synthesis_output
-if report_text and report_text not in ["Preparing agent...", "Waiting for agent to start...", "No output yet"]:
+if report_text and report_text != "No output yet":
     st.divider()
     st.subheader("Generated Report")
 
