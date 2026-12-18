@@ -9,7 +9,7 @@ class Citation(BaseModel):
 
 class AgentOutput(BaseModel):
     text: Annotated[str, Field(default="", description="Detailed analysis, findings, recommendations, and reasoning produced by the agent.")]
-    score: Annotated[float, Field(default=0.0, ge=0.0, le=10.0, description="Overall evaluation score assigned by the agent on a scale from 0 to 10, where 10 is the strongest assessment.")]
+    score: float | None = Field(default=None, ge=0, le=10, description="Agent score from 0 to 10, or null when unavailable.")
 
     sources: list[Citation] = Field(default_factory=list, description="a list of Citation objects referencing evidence used during validation")
 
@@ -22,8 +22,9 @@ class AgentOutput(BaseModel):
         for item in v:
             if isinstance(item, Citation):
                 cleaned.append(item)
-            elif isinstance(item, dict):
-                cleaned.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("url"), str):
+                title = item.get("title")
+                cleaned.append(Citation(url=item["url"], title=title if isinstance(title, str) else ""))
             elif isinstance(item, str) and item.strip():
                 # If the LLM returns a raw string (e.g., a URL) instead of a dict
                 cleaned.append({"title": "Source", "url": item})

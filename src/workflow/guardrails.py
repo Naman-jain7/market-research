@@ -38,8 +38,17 @@ def sanitize_input(text: str) -> str:
 
 
 def _is_valid_http_url(url: str) -> bool:
-    parsed = urlparse(url.strip())
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    try:
+        parsed = urlparse(url.strip())
+        # Accessing port also checks non-numeric and out-of-range values.
+        _ = parsed.port
+        return (
+            parsed.scheme in {"http", "https"}
+            and bool(parsed.hostname)
+            and not any(char.isspace() for char in parsed.netloc)
+        )
+    except ValueError:
+        return False
 
 
 def _validate_sources(sources: list) -> list[Citation]:
@@ -53,7 +62,7 @@ def _validate_sources(sources: list) -> list[Citation]:
             url = s.get("url", "")
             title = s.get("title", "")
             if isinstance(url, str) and _is_valid_http_url(url):
-                validated.append(Citation(title=title, url=url))
+                validated.append(Citation(title=title if isinstance(title, str) else "", url=url))
         elif isinstance(s, str) and _is_valid_http_url(s):
             validated.append(Citation(url=s))
     return validated
@@ -93,7 +102,7 @@ def _extract_sources_from_text(text: str) -> list[Citation]:
 def validate_agent_output(output) -> AgentOutput:
     """
     Validate and extract agent output ensuring it strictly follows the AgentOutput schema.
-    If it fails, fall back to a default score.
+    Leave missing or invalid scores unset.
     """
     score = None
     text = str(output)
@@ -109,7 +118,7 @@ def validate_agent_output(output) -> AgentOutput:
             sources = _validate_sources(raw_sources)
     
     # Fallback: Extract via regex
-    if score is None:
+    if score is None and not getattr(output, "pydantic", None):
         match = re.search(r'(?:[Ss]core(?:\s*field)?[:\s\*\*]+)(\d+(?:\.\d+)?)', text)
         if match:
             try:
@@ -121,8 +130,7 @@ def validate_agent_output(output) -> AgentOutput:
     if not sources:
         sources = _extract_sources_from_text(text)
                 
-    # Validation and default fallback
-    if score is None or not (0.0 <= score <= 10.0):
-        score = 5.0
+    if isinstance(score, bool) or not isinstance(score, (float, int)) or not 0 <= score <= 10:
+        score = None
         
     return AgentOutput(text=text, score=score, sources=sources)

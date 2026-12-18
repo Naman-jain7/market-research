@@ -52,7 +52,7 @@ class MarketResearchCrew:
             agent_output = validate_agent_output(output)
             setattr(self.app_state, agent_field, agent_output)
 
-            score_str = f"{agent_output.score:.1f}"
+            score_str = f"{agent_output.score:.1f}" if agent_output.score is not None else "N/A"
             
             APP_LOGGER.info("Task complete [%s] — score: %s, output length: %d chars", agent_field, score_str, len(agent_output.text))
             LLM_LOGGER.info("LLM call finished [%s] — score: %s", agent_field, score_str)
