@@ -35,6 +35,10 @@ def test_failed_research_preserves_last_report(monkeypatch, failure):
     assert not page.exception
     assert page.error
     assert page.session_state["manager_synthesis_output"] == "Last report"
+    assert page.session_state["report_pdf"].startswith(b"%PDF")
+    labels = [button.label for button in page.get("download_button")]
+    assert any(".pdf" in label for label in labels)
+    assert any(".md" in label for label in labels)
     assert page.session_state["market_research_output"] is None
 
 
