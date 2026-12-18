@@ -1,4 +1,7 @@
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+BCRYPT_MAX_PASSWORD_BYTES = 72
 
 
 class User(BaseModel):
@@ -17,7 +20,16 @@ class UserSignup(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=100)
     age: int | None = Field(None, ge=0, le=150)
     email: EmailStr = Field(..., max_length=255)
-    password: str = Field(..., min_length=8, max_length=255)
+    password: str = Field(..., min_length=8)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_length(cls, password: str) -> str:
+        if len(password.encode("utf-8")) > BCRYPT_MAX_PASSWORD_BYTES:
+            raise ValueError(
+                f"Password must be {BCRYPT_MAX_PASSWORD_BYTES} bytes or fewer in UTF-8."
+            )
+        return password
 
 
 class UserLogin(BaseModel):

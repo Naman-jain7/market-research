@@ -19,7 +19,9 @@ async def lifespan(app: FastAPI):
     """Handles FastAPI application startup and shutdown events."""
     await db_manager.connect()
     try:
-        await db_manager.execute_command("""
+        async with db_manager.get_connection() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(452557001)")
+            await conn.execute("""
             CREATE TABLE IF NOT EXISTS users (
                 id SERIAL PRIMARY KEY,
                 full_name VARCHAR(100) NOT NULL,
@@ -28,13 +30,16 @@ async def lifespan(app: FastAPI):
                 hashed_password VARCHAR(255) NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
-        """)
-        
-        APP_LOGGER.info("Base database tables verified.")
-    except Exception as e:  # noqa: BLE001
-        APP_LOGGER.error(f"Failed to create base tables: {e}")
-    yield
-    await db_manager.disconnect()
+            CREATE INDEX IF NOT EXISTS users_lower_email_idx ON users (lower(email));
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_id UUID PRIMARY KEY,
+                expires_at TIMESTAMPTZ NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions (expires_at);
+            """)
+        yield
+    finally:
+        await db_manager.disconnect()
 
 
 app = FastAPI(

@@ -13,7 +13,7 @@ class DatabaseManager:
     Should be initialized once at application startup.
     """
 
-    def __init__(self, dsn: str, min_size: int = 4, max_size: int = 6) -> None:
+    def __init__(self, dsn: str | None, min_size: int = 4, max_size: int = 6) -> None:
         self.dsn = dsn  # Data Source Name
         self.min_size = min_size  # minimum number of db connections the pool keeps open and ready at all times, even when idle
         self.max_size = max_size
@@ -85,16 +85,27 @@ class DatabaseManager:
 
     async def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         """Fetches a single user record by their unique email."""
-        query = "SELECT id, full_name, age, email, hashed_password FROM users WHERE email = $1"
+        query = """
+            SELECT id, full_name, age, email, hashed_password FROM users
+            WHERE lower(email) = lower($1)
+            ORDER BY (email = $1) DESC LIMIT 2
+        """
         rows = await self.fetch_rows(query, email)
+        # Legacy accounts differing only by case must use their exact spelling.
+        if len(rows) > 1 and rows[0]["email"] != email:
+            return None
         return rows[0] if rows else None
     
-    async def create_user(self, full_name: str, age: int | None, email: str, hashed_password: str) -> int:
+    async def create_user(self, full_name: str, age: int | None, email: str, hashed_password: str) -> int | None:
         """Inserts a new user and returns their ID."""
         query = """
             INSERT INTO users (full_name, age, email, hashed_password)
-            VALUES ($1, $2, $3, $4)
+            SELECT $1, $2, $3::text, $4
+            WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(email) = lower($3::text))
+            ON CONFLICT (email) DO NOTHING
             RETURNING id
         """
-        async with self.get_connection() as conn:
-            return await conn.fetchval(query, full_name, age, email, hashed_password) # type: ignore
+        async with self.get_connection() as conn, conn.transaction():
+            # Serialize only signups for the same address across API instances.
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(lower($1), 0))", email)
+            return await conn.fetchval(query, full_name, age, email, hashed_password)

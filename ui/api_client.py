@@ -55,6 +55,16 @@ def _auth_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def logout(token: str) -> None:
+    response = requests.post(
+        f"{API_BASE_URL}/auth/logout",
+        headers=_auth_headers(token),
+        timeout=TIMEOUT_SECONDS,
+    )
+    if response.status_code != 401:
+        _raise_for_status(response)
+
+
 def run_research(user_id: int, token: str, query: str) -> Iterator[str]:
     payload = {"user_id": user_id, "query": query}
 

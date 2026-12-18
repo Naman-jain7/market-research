@@ -1,14 +1,16 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+from uuid import UUID, uuid4
 
 import bcrypt # type: ignore
 import jwt # type: ignore
-from fastapi import APIRouter, Depends # type: ignore
-from fastapi.security import OAuth2PasswordRequestForm # type: ignore
+from fastapi import APIRouter, Depends, HTTPException, Request, Response # type: ignore
+from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm # type: ignore
 
 from configs.core import settings
 from app.db.manager import db_manager
-from schemas.user_profile import TokenResponse, UserSignup
+from schemas.user_profile import BCRYPT_MAX_PASSWORD_BYTES, TokenResponse, UserSignup
 from src.utils.exception import AppException, ConflictError, UnauthenticatedError
 from src.utils.logger import APP_LOGGER
 
@@ -16,7 +18,8 @@ router = APIRouter()
 
 SECRET_KEY = settings.app.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = 30
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
@@ -31,57 +34,105 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     return encoded_jwt
 
 
+def read_access_token(token: str = Depends(oauth2_scheme)) -> tuple[int, UUID]:
+    try:
+        claims = jwt.decode(
+            token, SECRET_KEY, algorithms=[ALGORITHM], options={"require": ["sub", "exp", "jti"]}
+        )
+        subject = claims["sub"]
+        if not isinstance(subject, str):
+            raise ValueError("Invalid token subject")
+        user_id = int(subject)
+        if user_id <= 0:
+            raise ValueError("Invalid user ID")
+        return user_id, UUID(claims["jti"])
+    except (jwt.InvalidTokenError, ValueError, TypeError, AttributeError) as exc:
+        raise invalid_session() from exc
+
+
+def invalid_session() -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail="Invalid or expired access token. Please sign in again.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_current_user_id(session: tuple[int, UUID] = Depends(read_access_token)) -> int:
+    user_id, token_id = session
+    active = await db_manager.fetch_rows(
+        "SELECT 1 FROM auth_sessions WHERE token_id = $1 AND expires_at > statement_timestamp()",
+        token_id,
+    )
+    if not active:
+        raise invalid_session()
+    return user_id
+
+
 @router.post("/signup", response_model=dict)
-async def signup(user_data: UserSignup):
+async def signup(request: Request, user_data: UserSignup):
     """Creates a new user account."""
     APP_LOGGER.info(f"Signup attempt for email: {user_data.email}")
-
-    existing_user = await db_manager.get_user_by_email(user_data.email)
-    if existing_user:
-        raise ConflictError(message="Email already registered")
 
     try:
         # Hash password
         salt = bcrypt.gensalt()
-        hashed_password = bcrypt.hashpw(user_data.password.encode("utf-8"), salt).decode("utf-8")
+        password_hash = await asyncio.to_thread(bcrypt.hashpw, user_data.password.encode("utf-8"), salt)
 
         # Insert user
         user_id = await db_manager.create_user(
             full_name=user_data.full_name,
             age=user_data.age,
             email=user_data.email,
-            hashed_password=hashed_password,
+            hashed_password=password_hash.decode("utf-8"),
         )
-
-        APP_LOGGER.info(f"Successfully created user_id: {user_id}")
-        return {"message": "User created successfully", "user_id": user_id}
 
     except Exception as e:
         APP_LOGGER.error(f"Failed to create user: {e}", exc_info=True)
         raise AppException(message="Failed to create user")
 
+    if user_id is None:
+        raise ConflictError(message="Email already registered")
+    APP_LOGGER.info(f"Successfully created user_id: {user_id}")
+    return {"message": "User created successfully", "user_id": user_id}
+
 
 @router.post("/login", response_model=TokenResponse)
-async def login(form_data: OAuth2PasswordRequestForm = Depends()):
+async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
     """Authenticates a user and returns a JWT token."""
+    email = form_data.username.strip()
     APP_LOGGER.info(f"Login attempt for email: {form_data.username}")
 
-    user = await db_manager.get_user_by_email(form_data.username)
+    password_bytes = form_data.password.encode("utf-8")
+    if len(password_bytes) > BCRYPT_MAX_PASSWORD_BYTES:
+        raise UnauthenticatedError(message="Incorrect email or password")
+
+    user = await db_manager.get_user_by_email(email)
     if not user:
         raise UnauthenticatedError(message="Incorrect email or password")
 
     # Verify password
-    if not bcrypt.checkpw(
-        form_data.password.encode("utf-8"), user["hashed_password"].encode("utf-8")
-    ):
+    if not await asyncio.to_thread(bcrypt.checkpw, password_bytes, user["hashed_password"].encode("utf-8")):
         raise UnauthenticatedError(message="Incorrect email or password")
 
     # Create JWT token
     access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    token_id = uuid4()
     access_token = create_access_token(
-        data={"sub": str(user["id"]), "email": user["email"]},
+        data={"sub": str(user["id"]), "email": user["email"], "jti": str(token_id)},
         expires_delta=access_token_expires,
+    )
+    await db_manager.execute_command(
+        "INSERT INTO auth_sessions (token_id, expires_at) VALUES ($1, $2)",
+        token_id, datetime.now(timezone.utc) + access_token_expires,
     )
 
     APP_LOGGER.info(f"Successful login for user_id: {user['id']}")
     return TokenResponse(access_token=access_token, token_type="bearer", user_id=user["id"])
+
+
+@router.post("/logout", status_code=204)
+async def logout(session: tuple[int, UUID] = Depends(read_access_token)) -> Response:
+    _, token_id = session
+    await db_manager.execute_command("DELETE FROM auth_sessions WHERE token_id = $1", token_id)
+    return Response(status_code=204)

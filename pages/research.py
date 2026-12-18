@@ -79,7 +79,6 @@ if st.button("Run Market Analysis", type="primary", use_container_width=True):
 
         try:
             inputs = {
-                "user_id": st.session_state.user_id,
                 "user_input": product_idea,
             }
             
@@ -87,6 +86,7 @@ if st.button("Run Market Analysis", type="primary", use_container_width=True):
                 response = requests.post(
                     API_URL,
                     json=inputs,
+                    headers={"Authorization": f"Bearer {st.session_state.access_token}"},
                     timeout=settings.app.API_TIMEOUT
                 )
                 

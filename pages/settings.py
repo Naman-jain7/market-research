@@ -1,6 +1,8 @@
 import streamlit as st
 
-from ui.api_client import API_BASE_URL
+from requests import RequestException
+
+from ui.api_client import API_BASE_URL, APIError, logout
 from ui.auth import require_authentication, sign_out
 from ui.styles import page_header
 
@@ -16,5 +18,10 @@ st.caption("Set FASTAPI_URL before launching Streamlit to use a different FastAP
 
 st.divider()
 if st.button("Log out", type="primary"):
-    sign_out()
-    st.rerun()
+    try:
+        logout(st.session_state.access_token)
+    except (APIError, RequestException):
+        st.error("The API could not end your session. Please try logging out again.")
+    else:
+        sign_out()
+        st.rerun()
