@@ -57,21 +57,9 @@ graph TD
 
 ---
 
-## 🧠 Model Details & Provider Fallback
+## 🧠 Model selection
 
-The LLM architecture implements a robust multi-provider fallback and priority system:
-
-| Provider | Supported Config / Models | Primary Role |
-| :--- | :--- | :--- |
-| **Google Gemini** | `gemini-2.5-flash` / `gemini-2.5-pro` | Primary LLM Provider |
-| **OpenRouter** | Multi-vendor models via OpenRouter API | Secondary / Fallback LLM |
-| **Ollama Cloud / Local** | `deepseek-v3.1:671b-cloud`, `gpt-oss:120b-cloud`, `qwen3-coder:480b-cloud`, `kimi-k2:1t-cloud` | Critic LLM / Local Execution |
-
-- **Hyperparameters & Resilience**:
-  - `Temperature`: `0.6`
-  - `Max Tokens`: `1024`
-  - `Circuit Breaker Threshold`: `3 failures`
-  - `Cooldown Period`: `30s`
+Each worker selects the configured Gemini, OpenRouter or local Ollama model with the lowest priority number. The review agent prefers OpenRouter, then local Ollama, then the selected model. Selection happens once when the worker starts.
 
 ---
 
@@ -95,10 +83,10 @@ market_research/
 │   └── settings.py             # User account settings
 ├── personal/                   # Project helper documentation & run scripts
 │   └── helper.md               # Quick execution reference & sample inputs
-├── reports/                    # Generated market research reports
+├── reports/                    # New reports stored under <user ID>/<run ID>/
 ├── schemas/                    # Pydantic data contracts
 ├── src/                        # Core Application & AI Logic
-│   ├── llm/                    # LLM provider factories & fallbacks
+│   ├── llm/                    # LLM provider factories
 │   ├── utils/                  # Logging & custom exception handling
 │   └── workflow/               # CrewAI agents, tasks, guardrails & tools
 ├── ui/                         # Streamlit UI utilities, styling & API client
@@ -122,6 +110,7 @@ Create a `.env` file in the root directory. **Do NOT commit real credentials or 
 # App Configuration
 APP_NAME="Market Research Platform"
 APP_VERSION="1.0.0"
+API_TIMEOUT=300
 SECRET_KEY=your_jwt_secret_key_here
 
 # Database Configurations
@@ -134,22 +123,20 @@ AGENTS_CONFIG_PATH=configs/agents.yaml
 TASKS_CONFIG_PATH=configs/tasks.yaml
 LANGCHAIN_PROJECT=market-research
 
-# LLM Providers (Configure at least one valid provider)
+# Keep all provider fields. This example uses Gemini and leaves unused models and keys blank.
 # 1. Google Gemini
-GEMINI_PROVIDER_NAME=gemini
 GEMINI_DEFAULT_MODEL=gemini-2.5-flash
 GOOGLE_API_KEY=your_google_api_key_here
 GEMINI_PRIORITY=1
 
-# 2. OpenRouter (Optional)
-OPENROUTER_PROVIDER_NAME=openrouter
-OPENROUTER_MODEL_NAME=anthropic/claude-3.5-sonnet
-OPENROUTER_API_KEY=your_openrouter_api_key_here
+# 2. OpenRouter (optional, set both model and key to enable)
+OPENROUTER_DEFAULT_MODEL=
+OPENROUTER_API_KEY=
 OPENROUTER_PRIORITY=2
 
-# 3. Ollama Cloud (Optional / Critic LLM)
-OLLAMA_CLOUD_DEFAULT_MODEL=deepseek-v3.1:671b-cloud
-OLLAMA_CLOUD_API_KEY=your_ollama_cloud_api_key_here
+# 3. Ollama Cloud (reserved settings)
+OLLAMA_CLOUD_DEFAULT_MODEL=
+OLLAMA_CLOUD_API_KEY=
 OLLAMA_CLOUD_PRIORITY=3
 
 # 4. Local Ollama (Optional)
@@ -176,18 +163,16 @@ CURRENCY_EXCHANGE_API_KEY=your_currency_api_key_here
 
 ## 🚀 Installation & Execution
 
+Docker Compose requires a private `POSTGRES_PASSWORD` in `.env`. For an existing volume, use the database role's current password. Compose connects over its private network. The standalone API uses `DB_DSN`.
+
 ### 1. Prerequisites
 - **Python**: `3.11.9`
 - **uv**: Fast Python package installer (`pip install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`)
 
 ### 2. Install Dependencies
 ```bash
-# Clone the repository
-git clone https://github.com/your-username/market_research.git
-cd market_research
-
-# Sync project dependencies using uv
-uv sync
+# From the repository root
+uv sync --locked
 ```
 
 ### 3. Run Commands
@@ -208,7 +193,13 @@ uv run streamlit run streamlit_app.py --server.port 8500
 
 ## 💡 Usage Examples & Sample Inputs
 
-Once the application is running, enter a product idea in the Streamlit workspace or send a POST request to `/api/v1/research`.
+Once the application is running, enter a product idea in the Streamlit workspace. To call the API directly, sign in at `/api/v1/auth/login`, then send a POST to `/api/v1/research` with an `Authorization: Bearer <access_token>` header and a JSON body containing `user_input`. The API reads the user ID from the token.
+
+Access tokens expire after 30 minutes. Send that same bearer token to `POST /api/v1/auth/logout` to end the session immediately. The API creates the session and rate-limit tables on startup and removes expired entries at startup and every hour. Tokens issued before server-side sessions were introduced require users to sign in again.
+
+For per-client login and signup limits with Docker Compose, add `AUTH_PROXY_SECRET` to `.env` using a dedicated random hex value generated with `python -c "import secrets; print(secrets.token_hex(32))"`, then run `docker compose up -d --build`. Open Streamlit on the same published port (8500 by default). The included Nginx proxy overwrites the client IP and proxy credential headers before forwarding the WebSocket to Streamlit. FastAPI uses that client IP only when the credential matches. Without the setting, FastAPI uses the request peer IP.
+
+For separate hosting, use a trusted public ingress that overwrites `X-Auth-Client-IP` with its verified client IP and `X-Auth-Proxy-Secret` with the API's configured value. Keep the proxy-to-Streamlit and Streamlit-to-API connections private or protected by TLS. If another proxy sits in front of Nginx, configure Nginx to resolve the client IP only from that trusted proxy.
 
 ### Sample Input 1: YouTube Content Distribution Automation
 > *"An AI-powered tool that summarizes YouTube videos on my channel and posts them to LinkedIn, X, and WhatsApp."*
@@ -232,5 +223,5 @@ Once the application is running, enter a product idea in the Streamlit workspace
 - **Framework**: FastAPI, Streamlit
 - **Agentic Workflow**: CrewAI, LiteLLM
 - **Database & Storage**: AsyncPG (PostgreSQL)
-- **Web Research**: Tavily Python SDK, DuckDuckGo Search, Selenium
+- **Web Research**: Tavily Search and Tavily Research
 - **Package Manager**: `uv`
