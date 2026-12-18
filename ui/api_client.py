@@ -1,19 +1,24 @@
-import os
 from collections.abc import Iterator
+import os
 from typing import Any
 import requests
+import streamlit as st
 
 
 API_BASE_URL = os.getenv("FASTAPI_URL", "http://127.0.0.1:8000/api/v1").rstrip("/")
 TIMEOUT_SECONDS = 60
 
 class APIError(RuntimeError):
-    pass
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
 
 def _detail(response: requests.Response) -> str:
     try:
         body = response.json()
-        error = body.get("error") if isinstance(body, dict) else None
+        if not isinstance(body, dict):
+            return f"Request failed with status {response.status_code}"
+        error = body.get("error")
         error_message = error.get("message") if isinstance(error, dict) else None
         return str(body.get("detail") or body.get("message") or error_message or response.text)
 
@@ -22,13 +27,23 @@ def _detail(response: requests.Response) -> str:
 
 
 def _raise_for_status(response: requests.Response) -> None:
-    if not response.ok:
-        raise APIError(_detail(response))
+    if not 200 <= response.status_code < 300:
+        raise APIError(_detail(response), response.status_code)
+
+
+def _client_ip_headers() -> dict[str, str]:
+    headers = st.context.headers
+    return {
+        name: headers[name]
+        for name in ("X-Auth-Client-IP", "X-Auth-Proxy-Secret")
+        if name in headers
+    }
 
 
 def signup(full_name: str, email: str, password: str, age: int | None) -> dict[str, Any]:
     response = requests.post(
         f"{API_BASE_URL}/auth/signup",
+        headers=_client_ip_headers(),
         json={
             "full_name": full_name,
             "email": email,
@@ -36,6 +51,7 @@ def signup(full_name: str, email: str, password: str, age: int | None) -> dict[s
             "age": age,
         },
         timeout=TIMEOUT_SECONDS,
+        allow_redirects=False,
     )
     _raise_for_status(response)
     return response.json()
@@ -44,8 +60,10 @@ def signup(full_name: str, email: str, password: str, age: int | None) -> dict[s
 def login(email: str, password: str) -> dict[str, Any]:
     response = requests.post(
         f"{API_BASE_URL}/auth/login",
+        headers=_client_ip_headers(),
         data={"username": email, "password": password},
         timeout=TIMEOUT_SECONDS,
+        allow_redirects=False,
     )
     _raise_for_status(response)
     return response.json()

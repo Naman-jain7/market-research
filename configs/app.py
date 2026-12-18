@@ -14,7 +14,8 @@ class AppConfig(BaseSettings):
     APP_NAME: str = Field(..., validation_alias="APP_NAME")
     APP_VERSION: str = Field(..., validation_alias="APP_VERSION")
     SECRET_KEY: str = Field(..., validation_alias='SECRET_KEY')
-    API_TIMEOUT: int = Field(..., validation_alias='API_TIMEOUT')
+    AUTH_PROXY_SECRET: str = ""
+    API_TIMEOUT: int = Field(..., gt=0, validation_alias='API_TIMEOUT')
     
     DB_PATH: str = Field(..., validation_alias="DB_PATH")
     VECTOR_DB_PATH: str = Field(..., validation_alias="VECTOR_DB_PATH")

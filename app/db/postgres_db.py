@@ -83,6 +83,30 @@ class DatabaseManager:
         async with self.get_connection() as conn:
             await conn.executemany(query, args_list)
 
+    async def delete_expired_records(self) -> None:
+        async with self.get_connection() as conn, conn.transaction():
+            await conn.execute("DELETE FROM auth_sessions WHERE expires_at <= now()")
+            await conn.execute("DELETE FROM api_rate_limits WHERE expires_at <= now()")
+
+    async def take_rate_limit_slot(
+        self, scope: str, subject: str, limit: int, window_seconds: int
+    ) -> bool:
+        async with self.get_connection() as conn:
+            return await conn.fetchval(
+                """
+                INSERT INTO api_rate_limits (scope, subject, hits, expires_at)
+                VALUES ($1, $2, 1, statement_timestamp() + $4::integer * INTERVAL '1 second')
+                ON CONFLICT (scope, subject) DO UPDATE
+                SET hits = CASE WHEN api_rate_limits.expires_at <= statement_timestamp()
+                                THEN 1 ELSE api_rate_limits.hits + 1 END,
+                    expires_at = CASE WHEN api_rate_limits.expires_at <= statement_timestamp()
+                                      THEN EXCLUDED.expires_at ELSE api_rate_limits.expires_at END
+                WHERE api_rate_limits.expires_at <= statement_timestamp() OR api_rate_limits.hits < $3
+                RETURNING TRUE
+                """,
+                scope, subject, limit, window_seconds,
+            ) is True
+
     async def get_user_by_email(self, email: str) -> dict[str, Any] | None:
         """Fetches a single user record by their unique email."""
         query = """

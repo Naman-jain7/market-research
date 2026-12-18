@@ -16,11 +16,9 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-market_research_db}
       POSTGRES_USER: ${POSTGRES_USER:-market_research}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-market_research_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
@@ -33,12 +31,17 @@ services:
     <<: *app-image
     container_name: market-research-api
     environment:
-      DB_DSN: postgresql://${POSTGRES_USER:-market_research}:${POSTGRES_PASSWORD:-market_research_password}@postgres:5432/${POSTGRES_DB:-market_research_db}
+      DB_DSN: ""
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-market_research_db}
+      PGUSER: ${POSTGRES_USER:-market_research}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      AUTH_PROXY_SECRET: "${AUTH_PROXY_SECRET:-}"
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:
       - app_logs:/app/logs
-      - app_reports:/app/reports
       - app_data:/app/data
     depends_on:
       postgres:
@@ -60,10 +63,9 @@ services:
       - --server.address=0.0.0.0
       - --server.port=8500
     environment:
-      DB_DSN: postgresql://${POSTGRES_USER:-market_research}:${POSTGRES_PASSWORD:-market_research_password}@postgres:5432/${POSTGRES_DB:-market_research_db}
+      DB_DSN: ""
+      POSTGRES_PASSWORD: ""
       FASTAPI_URL: http://api:8000/api/v1
-    ports:
-      - "${STREAMLIT_PORT:-8500}:8500"
     volumes:
       - app_reports:/app/reports
     depends_on:
@@ -75,6 +77,20 @@ services:
       timeout: 10s
       retries: 3
       start_period: 30s
+
+  ingress:
+    image: nginx:stable-alpine
+    environment:
+      NGINX_ENVSUBST_FILTER: "^AUTH_PROXY_SECRET$"
+      AUTH_PROXY_SECRET: "${AUTH_PROXY_SECRET:-}"
+    ports:
+      - "${STREAMLIT_PORT:-8500}:80"
+    volumes:
+      - ./deploy/streamlit.conf.template:/etc/nginx/templates/default.conf.template:ro
+    depends_on:
+      frontend:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   postgres_data:

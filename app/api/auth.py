@@ -1,5 +1,8 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from hmac import compare_digest
+from ipaddress import IPv6Address, ip_address
 from typing import Optional
 from uuid import UUID, uuid4
 
@@ -69,9 +72,34 @@ async def get_current_user_id(session: tuple[int, UUID] = Depends(read_access_to
     return user_id
 
 
+async def enforce_rate_limit(scope: str, subject: str, limit: int, seconds: int) -> None:
+    if not await db_manager.take_rate_limit_slot(scope, subject, limit, seconds):
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests. Please try again later.",
+            headers={"Retry-After": str(seconds)},
+        )
+
+
+def auth_client_ip(request: Request) -> str:
+    secret = settings.app.AUTH_PROXY_SECRET.encode("utf-8")
+    proxy_secret = request.headers.get("X-Auth-Proxy-Secret", "").encode("utf-8")
+    peer = request.client.host if request.client else "unknown"
+    if secret and compare_digest(secret, proxy_secret):
+        try:
+            address = ip_address(request.headers.get("X-Auth-Client-IP", ""))
+        except ValueError:
+            return peer
+        if isinstance(address, IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+        return str(address)
+    return peer
+
+
 @router.post("/signup", response_model=dict)
 async def signup(request: Request, user_data: UserSignup):
     """Creates a new user account."""
+    await enforce_rate_limit("signup-ip", auth_client_ip(request), 10, 3600)
     APP_LOGGER.info(f"Signup attempt for email: {user_data.email}")
 
     try:
@@ -100,7 +128,10 @@ async def signup(request: Request, user_data: UserSignup):
 @router.post("/login", response_model=TokenResponse)
 async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends()):
     """Authenticates a user and returns a JWT token."""
+    await enforce_rate_limit("login-ip", auth_client_ip(request), 30, 900)
     email = form_data.username.strip()
+    account_key = sha256(email.casefold().encode("utf-8")).hexdigest()
+    await enforce_rate_limit("login-account", account_key, 10, 900)
     APP_LOGGER.info(f"Login attempt for email: {form_data.username}")
 
     password_bytes = form_data.password.encode("utf-8")
