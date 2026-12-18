@@ -1,227 +1,172 @@
-# 📊 GenAI Market Research & Intelligence Platform
+# 📊 Market Research & Intelligence Platform
 
-[![Python](https://img.shields.io/badge/Python-3.11.9-blue.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-1.0.0-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Streamlit](https://img.shields.io/badge/Streamlit-1.58.0-FF4B4B.svg?logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![CrewAI](https://img.shields.io/badge/CrewAI-1.14.7-red.svg)](https://www.crewai.com/)
-[![uv](https://img.shields.io/badge/Package_Manager-uv-purple.svg)](https://github.com/astral-sh/uv)
+Enter a product idea to generate a market assessment, competitor analysis, customer research, evidence review and product strategy. Streamlit offers Markdown downloads for all five outputs and a styled PDF of the final strategy under **Generated Report**. FastAPI also exposes the workflow as a JSON API.
 
-An autonomous multi-agent market research and competitive intelligence engine built with **CrewAI**, **FastAPI**, and **Streamlit**. The platform synthesizes real-time web research, competitive mapping, customer demand signals, and research quality audits into validated business strategy recommendations.
+For example, try *“A tool that turns YouTube videos into LinkedIn posts for independent creators in India.”* The final agent proposes a target audience, MVP, pricing tests, launch plan and next steps. Check the cited evidence and assumptions before acting on the recommendation.
 
----
+## Quick start
 
-## 📌 Problem Statement
+Run commands from the repository root. For a new installation, copy [.env.example](.env.example) to `.env`. Keep an existing `.env` and compare its keys with the template before upgrading.
 
-Conducting thorough market research and competitive intelligence for new product ideas is complex, time-consuming, and prone to subjective bias. Strategists and entrepreneurs struggle to:
-- Estimate TAM/SAM/SOM with objective confidence levels.
-- Track real-time competitor positioning, feature overlap, and defensibility risks.
-- Separate stated customer interest from true willingness-to-pay.
-- Validate research quality and flag hallucinated or unsupported claims.
+```powershell
+Copy-Item .env.example .env
+```
 
-**Solution**: This platform deploys a sequential team of specialized AI agents that gather real-time market data, map competitive landscapes, audit evidence reliability, and generate executive-level product strategy reports with confidence scores.
+On macOS or Linux, use `cp .env.example .env`. Keep real credentials in the Git-ignored `.env` file.
 
----
+### Configure the application
 
-## 🏗️ Methodology & Architecture
+| Setting | What to supply |
+| --- | --- |
+| `SECRET_KEY` | A random JWT signing key shared by API instances. |
+| `AUTH_PROXY_SECRET` | A separate random hex value shared by Nginx and FastAPI for client IP forwarding. |
+| `TAVILY_API_KEY` | A Tavily key for the research tools. |
+| `GOOGLE_API_KEY`, `GEMINI_DEFAULT_MODEL` | The template uses Gemini. Set a valid key and a model available to your account, or choose another provider below. |
+| `POSTGRES_PASSWORD` | Required for Compose. For an existing database volume, use the current database role password. |
+| `DB_DSN` | Required for the standalone setup below. Use a PostgreSQL connection URL with URL-encoded credentials. |
+| `API_TIMEOUT` | Positive research deadline in seconds, including worker startup. The template uses 300. |
 
-The application executes a 5-stage sequential workflow using **CrewAI**. Each agent operates with specific goals, evidence guidelines, and output schemas:
+Generate the two secrets independently. Run this command twice or use a password manager to create two 32-byte random hex values.
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Keep all fields from the template, including blank entries. The settings classes require several keys even for unused integrations. The current workflow uses Tavily for external research. Embeddings, Alpha Vantage and currency exchange credentials can stay blank. LangSmith tracing is optional and disabled in the template.
+
+### Option A — Docker Compose
+
+With Docker and the Compose plugin running, start the four services.
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Compose runs PostgreSQL 16, FastAPI, Streamlit and Nginx. Nginx exposes the UI on `STREAMLIT_PORT` (default 8500). FastAPI publishes `API_PORT` (default 8000). PostgreSQL uses the private Compose network. Compose supplies the internal database connection settings and Streamlit API URL.
+
+Use `docker compose logs -f api frontend ingress` for troubleshooting. Stop the stack with `docker compose down`. Named volumes retain PostgreSQL data, reports and API logs across restarts.
+
+### Option B — Local Python
+
+Install **Python 3.11.9** and **uv**. Start PostgreSQL and create the database and role referenced by `DB_DSN`. The role needs permission to create tables and indexes. FastAPI initializes these on startup.
+
+```bash
+uv sync --locked
+uv run --locked uvicorn app.main:app --port 8000
+```
+
+In a second terminal, launch Streamlit with the environment file loaded before the API client imports.
+
+```bash
+uv run --locked --env-file .env streamlit run streamlit_app.py --server.port 8500
+```
+
+For a different API address, set `FASTAPI_URL` to the full base URL including `/api/v1`.
+
+### Run your first analysis
+
+Open [Streamlit](http://localhost:8500), create an account and sign in. Enter a product idea and select **Run Market Analysis**. Download individual agent outputs or the final strategy report. Use **Settings → Log out** to revoke the current session. The [interactive API docs](http://localhost:8000/docs) are available on the default API port.
+
+### Download the final report
+
+Under **Generated Report**, choose **Download report (.pdf)** for a formatted strategy synthesis or **Download Completed Report (.md)** for its Markdown text. Individual agent cards also offer Markdown downloads.
+
+The [PDF renderer](ui/report_pdf.py) includes the product idea, page numbers, and the viability score and sources when available. Streamlit keeps the PDF in the current session. Download it before signing out or running another successful analysis. Markdown downloads remain available if PDF generation exceeds the 100-page limit.
+
+## How the research works
+
+FastAPI starts a separate worker process for each accepted request. CrewAI runs five tasks sequentially. Each task receives the outputs of all earlier tasks as context.
 
 ```mermaid
-graph TD
-    A[Product Idea Input] --> B[1. Market Research Specialist]
-    B -->|Market Size and Signals| C[2. Competitive Intelligence Analyst]
-    B -->|Market Data| D[3. Customer Insights Researcher]
-    C -->|Competitor Data| D
-    B -->|Market Findings| E[4. Research Review Manager]
-    C -->|Competitive Findings| E
-    D -->|Customer Findings| E
-    E -->|Validated Audit Report| F[5. Product Strategy Lead]
-    F --> G[Final Strategy Synthesis and Score]
-
-    subgraph External Tools and Memory
-        T1[Tavily Search API]
-    end
-
-    B --- T1
-    C --- T1
-    D --- T1
+flowchart LR
+    UI[Streamlit] --> API[FastAPI]
+    API --> DB[(PostgreSQL)]
+    API --> M[Market research]
+    M --> C[Competitors]
+    C --> U[Customer insights]
+    U --> R[Evidence review]
+    R --> S[Strategy synthesis]
+    M -.-> T[Tavily Search and Research]
+    C -.-> T
+    U -.-> T
 ```
 
-### Multi-Agent Pipeline Roles
+| Agent | Task | API result field |
+| --- | --- | --- |
+| Market research specialist | Estimate market size and examine demand, growth and constraints | `market_research` |
+| Competitive intelligence analyst | Compare alternatives, positioning, pricing and differentiation | `competitive_intelligence` |
+| Customer insights researcher | Identify customer segments, adoption barriers and willingness-to-pay signals | `customer_insights` |
+| Research manager | Review evidence quality, contradictions and unsupported claims | `research_manager_review` |
+| Strategy manager | Recommend whether to proceed and what to validate next | `manager_synthesis` |
 
-1. **Market Research Specialist**: Analyzes market size (TAM/SAM/SOM), growth drivers, regulatory constraints, and technology readiness.
-2. **Competitive Intelligence Analyst**: Maps direct, indirect, and substitute competitors, positioning, pricing models, and differentiation paths.
-3. **Customer Insights Researcher**: Identifies target segments, jobs-to-be-done, adoption barriers, and willingness-to-pay signals.
-4. **Research Review & Validation Manager**: Audits research for consistency, evidence recency, and overconfident claims.
-5. **Product Strategy Lead**: Reconciles validated findings into an MVP scope, GTM plan, risk analysis, and business viability score (0.0 to 10.0).
+The first three agents can call Tavily Search and Tavily Research. The last two work from the earlier outputs. The [input and output checks](src/workflow/guardrails.py) redact selected sensitive patterns and common prompt-injection phrases, extract scores and filter citation URLs. A valid URL alone cannot establish that a source supports a claim.
 
----
+Each result contains `text`, `score` and `sources` (title and URL). The first four scores describe model-assessed confidence. The final score describes business viability. Scores range from 0 to 10. Missing or invalid scores appear as `null` in JSON and **N/A** in the UI. The models assign these scores without statistical calibration.
 
-## 🧠 Model selection
+### Model selection
 
-Each worker selects the configured Gemini, OpenRouter or local Ollama model with the lowest priority number. The review agent prefers OpenRouter, then local Ollama, then the selected model. Selection happens once when the worker starts.
+The [worker](src/workflow/crew.py) selects the configured provider with the lowest numeric priority at startup. The review agent prefers OpenRouter, then local Ollama, then the selected default. A configured review provider must also be reachable.
 
----
+- **Gemini** uses `GEMINI_DEFAULT_MODEL` and `GOOGLE_API_KEY`.
+- **OpenRouter** uses `OPENROUTER_DEFAULT_MODEL` and `OPENROUTER_API_KEY`. Enter the provider/model identifier without the `openrouter/` prefix.
+- **Local Ollama** uses `OLLAMA_DEFAULT_MODEL` and `OLLAMA_BASE_URL`. In Compose, use a URL reachable from the API container. Its localhost refers to the container itself.
 
-## 📦 Project Structure
+Leave both the model and key blank for an unused cloud provider. Leave the local model blank to disable Ollama. Ollama Cloud has a factory but the active worker never selects it. Automatic provider failover is unimplemented. The provider-specific timeout, token, temperature, retry and circuit-breaker settings in the template are reserved. The worker enforces `API_TIMEOUT` separately.
 
-```text
-market_research/
-├── app/                        # FastAPI Backend Application
-│   ├── api/                    # API endpoints & routing (auth, research)
-│   ├── db/                     # Database connection & management (PostgreSQL / AsyncPG)
-│   └── main.py                 # FastAPI application entry point & lifecycle
-├── configs/                    # YAML agent definitions & configuration schemas
-│   ├── agents.yaml             # Agent role descriptions, goals, and backstories
-│   ├── core_config.py          # Pydantic settings & env variable parsing
-│   └── tasks.yaml              # Task descriptions, expected outputs & evaluation
-├── pages/                      # Streamlit UI Navigation Pages
-│   ├── home.py                 # Landing page
-│   ├── login.py                # User login page
-│   ├── signup.py               # User registration page
-│   ├── research.py             # Interactive research workspace
-│   └── settings.py             # User account settings
-├── personal/                   # Project helper documentation & run scripts
-│   └── helper.md               # Quick execution reference & sample inputs
-├── reports/                    # New reports stored under <user ID>/<run ID>/
-├── schemas/                    # Pydantic data contracts
-├── src/                        # Core Application & AI Logic
-│   ├── llm/                    # LLM provider factories
-│   ├── utils/                  # Logging & custom exception handling
-│   └── workflow/               # CrewAI agents, tasks, guardrails & tools
-├── ui/                         # Streamlit UI utilities, styling & API client
-│   ├── api_client.py           # Streamlit-to-FastAPI client wrapper
-│   ├── auth.py                 # Frontend session management
-│   └── styles.py               # Custom UI styles & layout
-├── Dockerfile                  # Container definition
-├── docker-compose.yml          # Multi-container service setup
-├── pyproject.toml              # Dependencies & project metadata
-├── streamlit_app.py            # Streamlit application entry point
-└── uv.lock                     # UV lockfile for deterministic builds
-```
+## API reference
 
----
+All routes below use `POST` under `/api/v1`. The [auth routes](app/api/auth.py) issue signed bearer tokens. The [research route](app/api/research.py) derives the user ID from the verified token and checks that its session is active.
 
-## 🔑 Required API Keys & Environment Setup
+| Route | Request | Result and quota |
+| --- | --- | --- |
+| `/auth/signup` | JSON with `full_name`, `email`, `password` and optional integer `age` (0–150) | Returns a user ID. 10 attempts per IP per hour. |
+| `/auth/login` | URL-encoded form with the email in `username` and the password in `password` | Returns `access_token`, `token_type` and `user_id`. 10 attempts per account and 30 per IP per 15 minutes. |
+| `/research` | Bearer token and JSON with `user_input` (1–4,000 characters after trimming) | Returns one JSON response with the sanitized input, user ID and five task results. Five requests per user per hour. |
+| `/auth/logout` | Bearer token | Revokes the current session and returns HTTP 204. |
 
-Create a `.env` file in the root directory. **Do NOT commit real credentials or keys to source control.** Configure the following required environment variables:
+Passwords require at least eight characters and at most 72 UTF-8 bytes. The API stores salted bcrypt hashes. JWTs expire after 30 minutes. PostgreSQL stores sessions and rate-limit counters across API instances. Cleanup runs at startup and hourly.
 
-```env
-# App Configuration
-APP_NAME="Market Research Platform"
-APP_VERSION="1.0.0"
-API_TIMEOUT=300
-SECRET_KEY=your_jwt_secret_key_here
+For a Bash request, set `ACCESS_TOKEN` to the token returned by login.
 
-# Database Configurations
-DB_DSN=postgresql://username:password@localhost:5432/market_research_db
-DB_PATH=data/raw.db
-VECTOR_DB_PATH=data/vectordb
-
-# Agent & Task YAML Config Paths
-AGENTS_CONFIG_PATH=configs/agents.yaml
-TASKS_CONFIG_PATH=configs/tasks.yaml
-LANGCHAIN_PROJECT=market-research
-
-# Keep all provider fields. This example uses Gemini and leaves unused models and keys blank.
-# 1. Google Gemini
-GEMINI_DEFAULT_MODEL=gemini-2.5-flash
-GOOGLE_API_KEY=your_google_api_key_here
-GEMINI_PRIORITY=1
-
-# 2. OpenRouter (optional, set both model and key to enable)
-OPENROUTER_DEFAULT_MODEL=
-OPENROUTER_API_KEY=
-OPENROUTER_PRIORITY=2
-
-# 3. Ollama Cloud (reserved settings)
-OLLAMA_CLOUD_DEFAULT_MODEL=
-OLLAMA_CLOUD_API_KEY=
-OLLAMA_CLOUD_PRIORITY=3
-
-# 4. Local Ollama (Optional)
-OLLAMA_DEFAULT_MODEL=
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_PRIORITY=4
-
-# Embedding Settings
-HUGGINGFACEHUB_API_TOKEN=your_huggingface_token_here
-EMBEDDING_MODEL=sentence-transformers/all-MiniLM-L6-v2
-EMBEDDING_DIMENSION=384
-EMBEDDINGS_TABLE_NAME=market_embeddings
-CHUNK_SIZE=500
-CHUNK_OVERLAP=50
-
-# Research & External Tools
-TAVILY_API_KEY=your_tavily_api_key_here
-ALPHAVANTAGE_STOCK_API_KEY=your_alphavantage_key_here
-CURRENCY_EXCHANGE_URL=https://v6.exchangerate-api.com/v6
-CURRENCY_EXCHANGE_API_KEY=your_currency_api_key_here
-```
-
----
-
-## 🚀 Installation & Execution
-
-Docker Compose requires a private `POSTGRES_PASSWORD` in `.env`. For an existing volume, use the database role's current password. Compose connects over its private network. The standalone API uses `DB_DSN`.
-
-### 1. Prerequisites
-- **Python**: `3.11.9`
-- **uv**: Fast Python package installer (`pip install uv` or `curl -LsSf https://astral.sh/uv/install.sh | sh`)
-
-### 2. Install Dependencies
 ```bash
-# From the repository root
-uv sync --locked
+curl -X POST http://localhost:8000/api/v1/research \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"user_input":"An AI interview simulator for engineering students in India"}'
 ```
 
-### 3. Run Commands
+A duplicate email returns **409**, invalid input **422**, invalid or expired credentials **401**, and a quota violation **429**. Research consumes a quota slot before execution, including runs that later fail. The API terminates the worker on timeout (**504**) or when it detects that its HTTP client disconnected. External providers may still process requests already submitted.
 
-#### Start the FastAPI Backend Server
+## Deployment and data handling
+
+- **Client IPs.** The [Nginx template](deploy/streamlit.conf.template) overwrites `X-Auth-Client-IP` and `X-Auth-Proxy-Secret`. Streamlit forwards both on login and signup. FastAPI accepts the forwarded IP when the secret matches and otherwise uses its peer address. Direct Streamlit deployments can therefore share one IP quota. If another proxy sits in front of Nginx, configure trusted client IP forwarding at that boundary.
+- **Network exposure.** The supplied Compose setup uses HTTP and publishes the API directly. For public hosting, configure HTTPS, restrict port access and protect the connections carrying credentials and proxy headers.
+- **Reports.** [Streamlit](ui/reports.py) saves nonempty outputs as Markdown under `reports/<user ID>/<run ID>/` or the Compose `app_reports` volume. Direct API calls return JSON only. The UI keeps current results in session state and clears them on logout. Saved files persist separately.
+- **Research data.** Model and search providers can receive research content. The API logs a short excerpt of the sanitized idea and tool calls can log search arguments. Review data sensitivity before submitting confidential ideas.
+
+## Development and tests
+
+Run these commands from the repository root with the project environment configured.
+
 ```bash
-uv run uvicorn app.main:app --port 8000
+uv lock --check
+uv run --locked python -m pytest -q
 ```
-- API Documentation available at `http://localhost:8000/docs`
 
-#### Start the Streamlit Frontend Web App
-```bash
-uv run streamlit run streamlit_app.py --server.port 8500
-```
-- Frontend UI accessible at `http://localhost:8500`
+The [tests](tests/) cover authentication, request limits, report isolation, worker cancellation, guardrails, Streamlit forms and PDF pagination. They use test doubles for database and AI operations. For an end-to-end check, start the stack, create a test account, run an analysis, download both report formats and log out. A live run can consume provider credits.
 
----
-
-## 💡 Usage Examples & Sample Inputs
-
-Once the application is running, enter a product idea in the Streamlit workspace. To call the API directly, sign in at `/api/v1/auth/login`, then send a POST to `/api/v1/research` with an `Authorization: Bearer <access_token>` header and a JSON body containing `user_input`. The API reads the user ID from the token.
-
-Access tokens expire after 30 minutes. Send that same bearer token to `POST /api/v1/auth/logout` to end the session immediately. The API creates the session and rate-limit tables on startup and removes expired entries at startup and every hour. Tokens issued before server-side sessions were introduced require users to sign in again.
-
-For per-client login and signup limits with Docker Compose, add `AUTH_PROXY_SECRET` to `.env` using a dedicated random hex value generated with `python -c "import secrets; print(secrets.token_hex(32))"`, then run `docker compose up -d --build`. Open Streamlit on the same published port (8500 by default). The included Nginx proxy overwrites the client IP and proxy credential headers before forwarding the WebSocket to Streamlit. FastAPI uses that client IP only when the credential matches. Without the setting, FastAPI uses the request peer IP.
-
-For separate hosting, use a trusted public ingress that overwrites `X-Auth-Client-IP` with its verified client IP and `X-Auth-Proxy-Secret` with the API's configured value. Keep the proxy-to-Streamlit and Streamlit-to-API connections private or protected by TLS. If another proxy sits in front of Nginx, configure Nginx to resolve the client IP only from that trusted proxy.
-
-### Sample Input 1: YouTube Content Distribution Automation
-> *"An AI-powered tool that summarizes YouTube videos on my channel and posts them to LinkedIn, X, and WhatsApp."*
-
-### Sample Input 2: AI Interview Simulator Platform
-> *"An AI-powered interview simulator designed specifically for engineering students and job seekers. Users upload their resume, select a target role or company, and participate in realistic mock interviews conducted by an AI interviewer through voice or chat. The system evaluates technical answers, communication skills, confidence, and resume explanations, then generates detailed feedback and improvement suggestions."*
-
----
+| Location | Purpose |
+| --- | --- |
+| [app/](app/) | FastAPI routes, startup, cleanup and PostgreSQL access |
+| [configs/core.py](configs/core.py) | Environment settings and paths |
+| [configs/agents.yaml](configs/agents.yaml) and [configs/tasks.yaml](configs/tasks.yaml) | Agent roles, task prompts and output requirements |
+| [schemas/](schemas/) and [workflow state](src/workflow/state.py) | Request, account and research result models |
+| [src/llm/](src/llm/) and [src/workflow/](src/workflow/) | Model factories, agent orchestration, tools and output checks |
+| [streamlit_app.py](streamlit_app.py), [pages/](pages/) and [ui/](ui/) | Navigation, forms, session state, API client and downloads |
 
 ## 🔮 Future Work
 
 - [ ] **Dynamic Tool Selection**: Expand integrations with Google Trends and real-time financial APIs.
-- [ ] **Prompt Optimization**: Continuous refinement of agent prompts for stricter JSON output compliance.
 - [ ] **Multi-Modal Research**: Support automated ingestion and parsing of PDF pitch decks and market slide decks.
-- [ ] **Report PDF Export**: Allow users to download styled PDF reports directly from the Streamlit UI.
-
----
-
-## 🛠️ Tech Stack
-
-- **Framework**: FastAPI, Streamlit
-- **Agentic Workflow**: CrewAI, LiteLLM
-- **Database & Storage**: AsyncPG (PostgreSQL)
-- **Web Research**: Tavily Search and Tavily Research
-- **Package Manager**: `uv`
