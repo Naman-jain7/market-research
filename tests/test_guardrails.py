@@ -61,14 +61,26 @@ def test_validate_agent_output_uses_pydantic_payload_when_available():
     [
         ("Findings look reasonable. Score: 7.5", 7.5),
         ("Findings look reasonable. **Score**: 6", 6.0),
-        ("Findings look unreasonable. Score: 99", 5.0),
-        ("Findings have no score.", 5.0),
+        ("Findings look unreasonable. Score: 99", None),
+        ("Findings have no score.", None),
+        ("Score: 0", 0.0),
     ],
 )
-def test_validate_agent_output_extracts_or_defaults_score(text, expected_score):
+def test_validate_agent_output_extracts_optional_score(text, expected_score):
     result = validate_agent_output(text)
 
     assert result.score == expected_score
+
+
+def test_malformed_citations_preserve_valid_sources_and_missing_score():
+    parsed = AgentOutput.model_validate({
+        "text": "A competitor's score: 9",
+        "sources": ["https://[broken", "https://bad.example:abc", {}, {"title": None, "url": "https://ok.example"}],
+    })
+    result = validate_agent_output(SimpleNamespace(pydantic=parsed))
+    assert result.score is None
+    assert result.sources == [Citation(url="https://ok.example")]
+    assert validate_agent_output("See https://[invalid").sources == []
 
 
 def test_validate_agent_output_extracts_markdown_and_bare_url_sources():
