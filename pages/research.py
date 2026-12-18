@@ -4,6 +4,7 @@ import streamlit as st
 from schemas.request_schema import MAX_RESEARCH_CHARS
 from src.workflow.state import AppState
 from ui import api_client
+from ui.report_pdf import build_report_pdf
 from ui.reports import save_reports
 from ui.auth import require_authentication, sign_out
 from ui.styles import apply_styles, page_header
@@ -87,6 +88,9 @@ if st.button("Run Market Analysis", type="primary", use_container_width=True):
         except (ValueError, TypeError):
             st.error("The research service returned an invalid report.")
         else:
+            st.session_state.report_topic = result.product_idea
+            st.session_state.report_sources = result.manager_synthesis.sources
+            st.session_state.pop("report_pdf", None)
             for name in (
                 "market_research", "competitive_intelligence", "customer_insights",
                 "research_manager_review", "manager_synthesis",
@@ -199,7 +203,26 @@ if report_text and report_text != "No output yet":
     st.divider()
     st.subheader("Generated Report")
 
-    st.download_button(
+    pdf_column, markdown_column = st.columns(2)
+    try:
+        if "report_pdf" not in st.session_state:
+            st.session_state.report_pdf = build_report_pdf(
+                report_text,
+                st.session_state.manager_synthesis_score,
+                st.session_state.get("report_topic", ""),
+                st.session_state.get("report_sources"),
+            )
+    except (RuntimeError, ValueError):
+        pdf_column.warning("PDF export failed. You can still download Markdown.")
+    else:
+        pdf_column.download_button(
+            label="Download report (.pdf)",
+            data=st.session_state.report_pdf,
+            file_name="market_research_report.pdf",
+            mime="application/pdf",
+            use_container_width=True,
+        )
+    markdown_column.download_button(
         label="Download Completed Report (.md)",
         data=report_text,
         file_name="market_research_report.md",
