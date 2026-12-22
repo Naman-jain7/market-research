@@ -75,22 +75,31 @@ Under **Generated Report**, choose **Download report (.pdf)** for a formatted st
 
 The [PDF renderer](ui/report_pdf.py) includes the product idea, page numbers, and the viability score and sources when available. Streamlit keeps the PDF in the current session. Download it before signing out or running another successful analysis. Markdown downloads remain available if PDF generation exceeds the 100-page limit.
 
-## How the research works
+## Methodology & Architecture
 
-FastAPI starts a separate worker process for each accepted request. CrewAI runs five tasks sequentially. Each task receives the outputs of all earlier tasks as context.
+Streamlit provides the user interface and calls the FastAPI backend. FastAPI handles authentication, rate limits and research requests, then runs each accepted analysis in a separate worker process. The worker uses CrewAI to run five research tasks sequentially. PostgreSQL stores users, sessions and rate-limit counters.
 
 ```mermaid
-flowchart LR
-    UI[Streamlit] --> API[FastAPI]
-    API --> DB[(PostgreSQL)]
-    API --> M[Market research]
-    M --> C[Competitors]
-    C --> U[Customer insights]
-    U --> R[Evidence review]
-    R --> S[Strategy synthesis]
-    M -.-> T[Tavily Search and Research]
-    C -.-> T
-    U -.-> T
+flowchart TD
+    User[User] --> UI[Streamlit UI]
+    UI -->|HTTP API requests| API[FastAPI]
+    API <--> DB[(PostgreSQL)]
+    API --> Worker[Research worker process]
+
+    subgraph Workflow[CrewAI sequential workflow]
+        Worker --> Market[Market research]
+        Market --> Competitors[Competitor analysis]
+        Competitors --> Customers[Customer insights]
+        Customers --> Review[Evidence review]
+        Review --> Strategy[Strategy synthesis]
+    end
+
+    Market -.-> Search[Tavily research tools]
+    Competitors -.-> Search
+    Customers -.-> Search
+    Workflow -->|Structured research results| API
+    API --> UI
+    UI -->|Markdown and PDF downloads| User
 ```
 
 | Agent | Task | API result field |
